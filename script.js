@@ -21,7 +21,7 @@
   }
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const utc = iso => new Date(String(iso).slice(0, 10) + 'T00:00:00Z');
-  const fmtDate = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+  // (fmtDate is built below, once the language is known.)
   const store = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch { /* storage unavailable */ } },
@@ -30,6 +30,50 @@
     get(key) { try { return sessionStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { sessionStorage.setItem(key, value); } catch { /* storage unavailable */ } },
   };
+
+  /* ───────── Language ─────────
+   * English by default; `?lang=zh` (or the EN / CN switch in the masthead) turns the site Chinese.
+   * Translations live in data.js under window.I18N.zh, keyed by the English text. */
+  const I18N = window.I18N || {};
+  const LANG = (() => {
+    const asked = new URLSearchParams(location.search).get('lang');
+    if (asked === 'zh' || asked === 'en') { store.set('lang', asked); return asked; }
+    return store.get('lang') === 'zh' ? 'zh' : 'en';
+  })();
+  const tr = (s) => (LANG === 'zh' && typeof s === 'string' && I18N.zh && Object.prototype.hasOwnProperty.call(I18N.zh, s) ? I18N.zh[s] : s);
+  const fmtDate = new Intl.DateTimeFormat(LANG === 'zh' ? 'zh-CN' : 'en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+  if (LANG === 'zh') document.documentElement.lang = 'zh-CN';
+  // Translate the readable strings in data.js in place (strings with no entry stay as they are).
+  if (LANG === 'zh' && I18N.zh) {
+    const walk = (value) => {
+      if (typeof value === 'string') return tr(value);
+      if (Array.isArray(value)) { for (let i = 0; i < value.length; i++) value[i] = walk(value[i]); return value; }
+      if (value && typeof value === 'object') for (const k of Object.keys(value)) value[k] = walk(value[k]);
+      return value;
+    };
+    if (window.SITE) walk(window.SITE);
+    if (window.LIFE) walk(window.LIFE);
+  }
+  // The same for the static markup in index.html: exact lookup on text nodes and label attributes.
+  function localizeStatic() {
+    if (LANG !== 'zh') return;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      const raw = node.nodeValue;
+      if (!raw || !raw.trim()) continue;
+      const m = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      const zh = tr(m[2]);
+      if (zh !== m[2]) node.nodeValue = m[1] + zh + m[3];
+    }
+    for (const node of document.body.querySelectorAll('[aria-label], [title]')) {
+      for (const attr of ['aria-label', 'title']) {
+        const v = node.getAttribute(attr);
+        if (v) node.setAttribute(attr, tr(v));
+      }
+    }
+  }
   const el = (tag, attrs = {}, text) => {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
@@ -76,7 +120,7 @@
     ['music', 'Music'],
     ['work', 'Chapters'],
   ];
-  const PAGE_NAME = Object.fromEntries(PAGES.map(([k, v]) => [`#/${k}`, v]));
+  const PAGE_NAME = Object.fromEntries(PAGES.map(([k, v]) => [`#/${k}`, tr(v)]));
 
 
   /* ───────── Today: festivals and solar terms (SITE.occasions) ─────────
@@ -343,13 +387,13 @@
       }));
       lensL.hidden = !list.length;
       lensMore.hidden = !more;
-      if (more) { lensMore.href = more; lensMore.textContent = `More on ${PAGE_NAME[more] || 'this'} →`; }
+      if (more) { lensMore.href = more; lensMore.textContent = `${tr('More on')} ${PAGE_NAME[more] || tr('this')} →`; }
       lens.classList.toggle('on', on);
     }
     // At rest, the lens shows the chapter I am in now, so there is something to read without touching anything.
     let restLens = null;
     function resetLens() {
-      setLens(restLens || { kicker: 'Up close', title: 'Hover over or tap the timeline.' }, false);
+      setLens(restLens || { kicker: tr('Up close'), title: tr('Hover over or tap the timeline.') }, false);
     }
     function clear() {
       clearTimeout(goTimer);
@@ -483,7 +527,7 @@
         // The details are listed in the lens rather than drawn: they have no single day to sit on, and
         // a tick on a time axis would claim one. A detail's dates are left out when they are the chapter's own.
         const info = {
-          kicker: ch.end ? `Chapter · ${span}` : `Now · ${span}`, title: ch.name, meta: ch.blurb || '', more: ch.more,
+          kicker: ch.end ? `${tr('Chapter')} · ${span}` : `${tr('Now')} · ${span}`, title: ch.name, meta: ch.blurb || '', more: ch.more,
           list: leaves.length > 1 ? leaves.map(l => [l.year && l.year !== span ? l.year : '', l.title]) : [],
         };
         if (!ch.end || !restLens) restLens = info; // the open chapter, or else the latest
@@ -492,8 +536,9 @@
       });
 
       /* Habits with a personal best: dashed threads that started before the timeline does */
-      const since = `since before ${new Date(tStart).getUTCFullYear()}`;
-      const habitInfo = vine => ({ kicker: `Habit · ${since}`, title: vine.title, meta: vine.text || '', more: vine.more });
+      const startYear = new Date(tStart).getUTCFullYear();
+      const since = LANG === 'zh' ? `自 ${startYear} 年以前` : `since before ${startYear}`;
+      const habitInfo = vine => ({ kicker: `${tr('Habit')} · ${since}`, title: vine.title, meta: vine.text || '', more: vine.more });
       const vineAt = {};
       vines.forEach((vine, i) => {
         const y = vTop + i * G.V_STEP;
@@ -526,7 +571,7 @@
         (vine.g._marks ||= []).push(g);
         track(g, `mark:${mark.vine}:${mark.date}`, 520 + i * 60);
         const when = fmtDate.format(date);
-        const info = { kicker: `Personal best · ${when}`, title: mark.title, meta: mark.text || '' };
+        const info = { kicker: `${tr('Personal best')} · ${when}`, title: mark.title, meta: mark.text || '' };
         examine(g, () => highlight([vine.g, g], g, info, x), `Personal best, ${when}: ${mark.title}. ${mark.text || ''}`);
       });
 
@@ -544,11 +589,11 @@
           return b;
         });
         // Each word keeps its comma, so a line never starts with one.
-        habits.replaceChildren(`Kept up ${since}: `);
+        habits.replaceChildren(LANG === 'zh' ? `从 ${new Date(tStart).getUTCFullYear()} 年以前坚持至今：` : `Kept up ${since}: `);
         words.forEach((b, i) => {
           const w = el('span', { class: 'nowrap' });
-          w.append(b, i < words.length - 1 ? ',' : '.');
-          habits.append(...(i ? [' ', w] : [w]));
+          w.append(b, LANG === 'zh' ? (i < words.length - 1 ? '、' : '。') : (i < words.length - 1 ? ',' : '.'));
+          habits.append(...(i && LANG !== 'zh' ? [' ', w] : [w]));
         });
       }
       clear();
@@ -558,7 +603,7 @@
       nowG.append(
         svgEl('line', { class: 'tl-today-line', x1: X1, y1: TOP - 26, x2: X1, y2: axisY }),
         svgEl('rect', { class: 'tl-now-cur', x: X1 - 3, y: axisY - 12, width: 6, height: 11 }),
-        svgEl('text', { class: 'tl-now-label', x: X1, y: TOP - 32, 'text-anchor': 'end' }, 'now'));
+        svgEl('text', { class: 'tl-now-label', x: X1, y: TOP - 32, 'text-anchor': 'end' }, LANG === 'zh' ? '现在' : 'now'));
       layers.now.append(nowG);
       track(nowG, 'now', 600);
 
@@ -619,11 +664,33 @@
 
   function buildMastheads() {
     for (const head of document.querySelectorAll('[data-masthead]')) {
-      const nav = el('nav', { class: 'site-nav', 'aria-label': 'Site' });
-      for (const [key, label] of PAGES) nav.append(el('a', { href: `#/${key}`, 'data-page': key }, label));
+      const nav = el('nav', { class: 'site-nav', 'aria-label': tr('Site') });
+      for (const [key, label] of PAGES) nav.append(el('a', { href: `#/${key}`, 'data-page': key }, tr(label)));
+      const langSwitch = el('span', { class: 'lang-switch', 'aria-label': tr('Language') });
+      [['en', 'EN'], ['zh', 'CN']].forEach(([code, label], i) => {
+        if (i) langSwitch.append(el('span', { class: 'lang-sep', 'aria-hidden': 'true' }, '/'));
+        const current = LANG === code;
+        const btn = el('button', {
+          type: 'button',
+          class: `lang-opt${current ? ' is-current' : ''}`,
+          'aria-pressed': String(current),
+          title: current
+            ? (LANG === 'zh' ? '当前语言：中文' : 'Current language: English')
+            : (LANG === 'zh' ? '切换到英文' : 'Switch to Chinese'),
+        }, label);
+        if (!current) btn.addEventListener('click', () => {
+          store.set('lang', code);
+          const url = new URL(location.href);
+          url.searchParams.delete('lang');
+          history.replaceState(null, '', url);
+          location.reload();
+        });
+        langSwitch.append(btn);
+      });
       head.replaceChildren(
         el('a', { class: 'wordmark', href: '#/' }, SITE.name || 'Home'),
         el('a', { class: 'back-link', href: SITE.homeHref || '#/', title: SITE.homeTitle || '' }, '← back'),
+        langSwitch,
         nav);
     }
   }
@@ -642,13 +709,13 @@
         const dd = el('dd', {}, `${OCCASION.name}: ${OCCASION.text || ''}`.replace(/: $/, ''));
         if (OCCASION.more) {
           dd.append(' ');
-          dd.append(el('a', { href: OCCASION.more }, `${PAGE_NAME[OCCASION.more] || 'More'} →`));
+          dd.append(el('a', { href: OCCASION.more }, `${PAGE_NAME[OCCASION.more] || tr('More')} →`));
         }
-        row.append(el('dt', {}, 'Today'), dd);
+        row.append(el('dt', {}, tr('Today')), dd);
         list.append(row);
       }
     }
-    const stamp = SITE.updated ? `Updated ${SITE.updated}` : '';
+    const stamp = SITE.updated ? `${tr('Updated')} ${SITE.updated}` : '';
     for (const n of document.querySelectorAll('[data-updated]')) n.textContent = stamp;
   }
 
@@ -1286,18 +1353,18 @@
       const dark = isDark();
       for (const t of toggles) {
         t.innerHTML = `${dark ? ICONS.sun : ICONS.moon}<span>${dark ? 'light' : 'dark'}</span>`;
-        t.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+        t.setAttribute('aria-label', tr(dark ? 'Switch to light mode' : 'Switch to dark mode'));
       }
     };
     for (const footer of document.querySelectorAll('[data-social]')) {
-      const nav = el('nav', { class: 'social', 'aria-label': 'Contact and profiles' });
+      const nav = el('nav', { class: 'social', 'aria-label': tr('Contact and profiles') });
       for (const [label, href, icon] of items) {
-        const a = el('a', { href, 'aria-label': label, title: label });
+        const a = el('a', { href, 'aria-label': tr(label), title: tr(label) });
         if (!href.startsWith('mailto:')) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
         a.innerHTML = icon;
         nav.append(a);
       }
-      const stamp = el('span', { class: 'mono footer-stamp' }, SITE.updated ? `Updated ${SITE.updated}` : '');
+      const stamp = el('span', { class: 'mono footer-stamp' }, SITE.updated ? `${tr('Updated')} ${SITE.updated}` : '');
       const toggle = el('button', { class: 'theme-toggle', type: 'button' });
       toggle.addEventListener('click', () => {
         const next = isDark() ? 'light' : 'dark';
@@ -1426,18 +1493,18 @@
     const lead = place ? `${place} · ` : '';
 
     // A line in the Now box, so the rain has a caption, and a switch for anyone who'd rather not.
-    const text = el('span', {}, `${lead}looking outside…`);
+    const text = el('span', {}, `${lead}${tr('looking outside…')}`);
     const toggle = el('button', { class: 'wx-toggle', type: 'button', hidden: '' });
     const row = el('div');
     const dd = el('dd');
     dd.append(text, toggle);
-    row.append(el('dt', {}, 'Weather'), dd);
+    row.append(el('dt', {}, tr('Weather')), dd);
     list.append(row);
 
     let enabled = store.get('weather') !== 'off';
     const paintToggle = () => {
-      toggle.textContent = enabled ? 'hide' : 'show';
-      toggle.setAttribute('aria-label', enabled ? 'Hide the weather drawn behind this page' : 'Show the weather behind this page');
+      toggle.textContent = tr(enabled ? 'hide' : 'show');
+      toggle.setAttribute('aria-label', tr(enabled ? 'Hide the weather drawn behind this page' : 'Show the weather behind this page'));
     };
     toggle.addEventListener('click', () => {
       enabled = !enabled;
@@ -1467,15 +1534,17 @@
       const d = window.createWeather.describe(now.code);
       if (tell) tell({ wet: !!d && (d.rain > 0 || d.snow > 0), night: !isDayNow(now) });
       if (!d) { text.textContent = place; toggle.hidden = true; return; }
-      const t = Number(now.temp);
-      const temp = Number.isFinite(t) && now.temp !== null ? `${Math.round(t)}°C (${Math.round(t * 9 / 5 + 32)}°F), ` : '';
-      text.textContent = `${lead}${temp}${d.text}${note}`;
+      const deg = Number(now.temp);
+      const temp = Number.isFinite(deg) && now.temp !== null
+        ? (LANG === 'zh' ? `${Math.round(deg)}°C，` : `${Math.round(deg)}°C (${Math.round(deg * 9 / 5 + 32)}°F), `)
+        : '';
+      text.textContent = `${lead}${temp}${tr(d.text)}${note}`;
       toggle.hidden = !sky.set({ ...now, isDay: isDayNow(now) });
     };
 
     const preview = new URLSearchParams(location.search).get('weather');
     if (preview && Object.hasOwn(SKY_PREVIEWS, preview)) {
-      show({ code: SKY_PREVIEWS[preview], isDay: !preview.endsWith('-night'), windSpeed: 15, windDir: 260 }, ' (preview)');
+      show({ code: SKY_PREVIEWS[preview], isDay: !preview.endsWith('-night'), windSpeed: 15, windDir: 260 }, LANG === 'zh' ? '（预览）' : ' (preview)');
     } else {
       let fetching = false;
       let shown = false;
@@ -1512,6 +1581,7 @@
 
   /* ───────── wiring ───────── */
 
+  localizeStatic();
   buildMastheads();
   renderAvatar();
   renderNow();
@@ -1526,7 +1596,7 @@
   const weather = createSky(state => timeline.weather(state));
 
   const TITLES = { '': SITE.name || 'Home' };
-  for (const [key, label] of PAGES) TITLES[key] = `${label} · ${SITE.name}`;
+  for (const [key, label] of PAGES) TITLES[key] = `${tr(label)} · ${SITE.name}`;
   const views = [...document.querySelectorAll('[data-route]')];
   let first = true;
   function route() {

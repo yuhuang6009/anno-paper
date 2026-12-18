@@ -484,3 +484,28 @@ a:hover { background: var(--ink); color: var(--paper); text-decoration: none; }
 }
 .back-link:hover { background: var(--ink); color: var(--paper); }
 
+/* Language switch beside "← back": EN / CN, same pixel label as the back link.
+ * The current language stays ink; the other is muted and clickable (hover inverts). */
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font: 400 11px/1 var(--pixel);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.lang-opt {
+  border: 0;
+  background: none;
+  padding: 5px 4px;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+.lang-opt:hover { background: var(--ink); color: var(--paper); }
+.lang-opt.is-current { color: var(--ink); cursor: default; padding: 5px 2px; }
+.lang-opt.is-current:hover { background: none; color: var(--ink); }
+.lang-sep { color: var(--faint); }
+
